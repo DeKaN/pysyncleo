@@ -12,7 +12,7 @@ from .models import (
     MultiStep,
     OpenMqttConfig,
 )
-from .utils import is_bit_enabled
+from .utils import is_bit_enabled, to_signed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -145,26 +145,29 @@ class SyncleoFloatCommand(UdpCommand):
 
     def serialize(self) -> bytes:
         val = float(self.value)
-        int_part = int(abs(val))
+        int_part, frac_part = divmod(round(abs(val) * 100), 100)
 
         frac_part = round((abs(val) - int_part) * 100)
 
         if val < 0:
-            frac_part |= 0x80
+            if int_part > 0:
+                int_part = -int_part
+            elif frac_part > 0:
+                frac_part |= 0x80
 
-        return struct.pack("<BB", int_part, frac_part)
+        return struct.pack("<bB", int_part, frac_part)
 
     def deserialize(self, payload: bytes) -> None:
         if len(payload) >= 2:
-            int_part = payload[0]
+            int_part = to_signed(payload[0])
             frac_part = payload[1]
 
-            is_negative = (frac_part & 0x80) != 0
-            actual_frac = frac_part & 0x7F
+            is_negative = (int_part < 0) or is_bit_enabled(frac_part, 7)
+            actual_frac = (frac_part & 0x7F) % 100
 
-            self.value = float(int_part) + (actual_frac / 100.0)
+            self.value = float(abs(int_part)) + (actual_frac / 100.0)
 
-            if is_negative:
+            if is_negative and self.value:
                 self.value = -self.value
 
 
